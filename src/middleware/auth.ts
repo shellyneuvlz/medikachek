@@ -1,8 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
-import { verifyToken, TokenPayload } from '../lib/jwt';
-import { adminAuth } from '../lib/firebase-admin';
-import { db } from '../db/index';
-import { users } from '../db/schema';
+import { verifyToken, TokenPayload } from '../lib/jwt.js';
+import { adminAuth } from '../lib/firebase-admin.js';
+import { db } from '../db/index.js';
+import { users } from '../db/schema.js';
 import { eq, sql } from 'drizzle-orm';
 
 export interface AuthRequest extends Request {

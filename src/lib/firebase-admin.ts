@@ -1,10 +1,8 @@
-import { initializeApp, getApps } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
-function loadFirebaseProjectId(): string | undefined {
+function loadFirebaseProjectId(): string {
   if (process.env.FIREBASE_PROJECT_ID) {
     return process.env.FIREBASE_PROJECT_ID.trim();
   }
@@ -36,13 +34,24 @@ function loadFirebaseProjectId(): string | undefined {
   return 'mimetic-liberty-7xctm';
 }
 
-if (!getApps().length) {
-  const projectId = loadFirebaseProjectId();
-  if (projectId) {
-    initializeApp({ projectId });
-  } else {
-    initializeApp();
+let cachedAuth: any = null;
+
+async function getLazyAdminAuth() {
+  if (cachedAuth) return cachedAuth;
+  const [{ initializeApp, getApps }, { getAuth }] = await Promise.all([
+    import('firebase-admin/app'),
+    import('firebase-admin/auth'),
+  ]);
+  if (!getApps().length) {
+    initializeApp({ projectId: loadFirebaseProjectId() });
   }
+  cachedAuth = getAuth();
+  return cachedAuth;
 }
 
-export const adminAuth = getAuth();
+export const adminAuth = {
+  async verifyIdToken(token: string) {
+    const auth = await getLazyAdminAuth();
+    return auth.verifyIdToken(token);
+  },
+};

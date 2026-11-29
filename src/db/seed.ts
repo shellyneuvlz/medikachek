@@ -1,5 +1,5 @@
 import bcrypt from 'bcryptjs';
-import { db, withDbRetry } from './index';
+import { db, withDbRetry } from './index.js';
 import {
   users,
   healthLogs,
@@ -14,7 +14,7 @@ import {
   educationArticles,
   categories,
   notifications,
-} from './schema';
+} from './schema.js';
 import { eq } from 'drizzle-orm';
 
 export async function seedDatabase() {

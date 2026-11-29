@@ -2,8 +2,8 @@ import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import bcrypt from 'bcryptjs';
-import { db, switchToFallbackSqlPool, withDbRetry } from './db/index';
-import { adminAuth } from './lib/firebase-admin';
+import { db, switchToFallbackSqlPool, withDbRetry } from './db/index.js';
+import { adminAuth } from './lib/firebase-admin.js';
 import {
   users,
   healthLogs,
@@ -21,12 +21,12 @@ import {
   passwordResets,
   healthExaminations,
   systemActivities,
-} from './db/schema';
+} from './db/schema.js';
 import { eq, and, desc, sql, gte, lte } from 'drizzle-orm';
-import { generateToken } from './lib/jwt';
-import { requireAuth, requireAdmin, AuthRequest } from './middleware/auth';
-import { seedDatabase } from './db/seed';
-import { initDatabase } from './db/init';
+import { generateToken } from './lib/jwt.js';
+import { requireAuth, requireAdmin, AuthRequest } from './middleware/auth.js';
+import { seedDatabase } from './db/seed.js';
+import { initDatabase } from './db/init.js';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -63,7 +63,7 @@ export async function ensureDbReady(): Promise<void> {
   if (!dbInitPromise) {
     dbInitPromise = (async () => {
       try {
-        await db.execute(sql`SELECT 1`);
+        await withDbRetry(() => db.execute(sql`SELECT 1`));
       } catch (primaryErr: any) {
         const primaryMsg = String(primaryErr?.cause?.message || primaryErr?.message || '');
         const switched = await switchToFallbackSqlPool({
@@ -72,13 +72,14 @@ export async function ensureDbReady(): Promise<void> {
         if (switched) {
           delete process.env.DATABASE_URL;
           delete process.env.NEON_DATABASE_URL;
+          delete process.env.POSTGRES_URL;
           try {
-            await db.execute(sql`SELECT 1`);
+            await withDbRetry(() => db.execute(sql`SELECT 1`));
           } catch (fallbackErr: any) {
             const fallbackMsg = String(fallbackErr?.cause?.message || fallbackErr?.message || '');
             if (fallbackMsg.toLowerCase().includes('does not support ssl')) {
               await switchToFallbackSqlPool({ disableSsl: true });
-              await db.execute(sql`SELECT 1`);
+              await withDbRetry(() => db.execute(sql`SELECT 1`));
             } else {
               throw fallbackErr;
             }
@@ -100,8 +101,12 @@ export async function ensureDbReady(): Promise<void> {
 }
 
 app.use('/api', async (_req, _res, next) => {
-  await ensureDbReady();
-  next();
+  try {
+    await ensureDbReady();
+    next();
+  } catch (err) {
+    next(err);
+  }
 });
 
 // Lightweight health check for deployment verification
@@ -461,11 +466,13 @@ app.post('/api/auth/register', async (req, res) => {
         // Account existed without local password (e.g. from Google auth). Set password now!
         const salt = await bcrypt.genSalt(10);
         const passwordHash = await bcrypt.hash(password, salt);
-        const [updatedUser] = await db
-          .update(users)
-          .set({ passwordHash, name: name.trim(), updatedAt: new Date() })
-          .where(eq(users.id, existing[0].id))
-          .returning();
+        const [updatedUser] = await withDbRetry(() =>
+          db
+            .update(users)
+            .set({ passwordHash, name: name.trim(), updatedAt: new Date() })
+            .where(eq(users.id, existing[0].id))
+            .returning()
+        );
 
         const token = generateToken({
           id: updatedUser.id,
@@ -494,17 +501,19 @@ app.post('/api/auth/register', async (req, res) => {
     const passwordHash = await bcrypt.hash(password, salt);
     const userUid = `user-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
 
-    const [newUser] = await db
-      .insert(users)
-      .values({
-        uid: userUid,
-        email: normalizedEmail,
-        passwordHash,
-        name: name.trim(),
-        role: 'USER', // User cannot assign own role
-        isActive: true,
-      })
-      .returning();
+    const [newUser] = await withDbRetry(() =>
+      db
+        .insert(users)
+        .values({
+          uid: userUid,
+          email: normalizedEmail,
+          passwordHash,
+          name: name.trim(),
+          role: 'USER', // User cannot assign own role
+          isActive: true,
+        })
+        .returning()
+    );
 
     // Audit log
     try {

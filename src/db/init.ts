@@ -1,5 +1,5 @@
 import { Pool } from 'pg';
-import { createPool, getPgPoolConfig } from './index';
+import { createPool, getPgPoolConfig } from './index.js';
 
 export async function initDatabase() {
   const pool = createPool();

@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool, PoolConfig } from 'pg';
-import * as schema from './schema';
+import * as schema from './schema.js';
 
 declare global {
   var _postgresPool: Pool | undefined;
@@ -19,7 +19,11 @@ export function getPgPoolConfig(options?: {
 }): PoolConfig {
   const connectionString = options?.ignoreConnectionString
     ? ''
-    : cleanEnvValue(process.env.DATABASE_URL || process.env.NEON_DATABASE_URL);
+    : cleanEnvValue(
+        process.env.DATABASE_URL ||
+          process.env.NEON_DATABASE_URL ||
+          process.env.POSTGRES_URL
+      );
   const rawHost = cleanEnvValue(process.env.SQL_HOST);
   const sqlHost = rawHost.startsWith('/')
     ? rawHost
