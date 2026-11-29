@@ -15,6 +15,7 @@ function cleanEnvValue(value?: string): string {
 export function getPgPoolConfig(options?: {
   useAdminCredentials?: boolean;
   ignoreConnectionString?: boolean;
+  disableSsl?: boolean;
 }): PoolConfig {
   const connectionString = options?.ignoreConnectionString
     ? ''
@@ -42,18 +43,23 @@ export function getPgPoolConfig(options?: {
     sqlHost === '::1' ||
     sqlHost.startsWith('/');
   const isNeon =
-    connectionString.includes('neon.tech') ||
-    connectionString.includes('neon.com') ||
+    Boolean(connectionString && (connectionString.includes('neon.tech') || connectionString.includes('neon.com'))) ||
     sqlHost.includes('neon.tech') ||
     sqlHost.includes('neon.com');
 
-  const explicitSslDisabled = cleanEnvValue(process.env.DB_SSL) === 'false';
-  const isSslRequired =
-    connectionString.includes('sslmode=') ||
-    isNeon ||
-    process.env.DB_SSL === 'true' ||
-    process.env.PGSSLMODE === 'require' ||
-    (!explicitSslDisabled && Boolean(sqlHost) && !isLocalHost);
+  const explicitSslDisabled = options?.disableSsl || cleanEnvValue(process.env.DB_SSL) === 'false';
+  const isSslRequired = explicitSslDisabled
+    ? false
+    : connectionString
+    ? connectionString.includes('sslmode=') ||
+      isNeon ||
+      cleanEnvValue(process.env.DB_SSL) === 'true' ||
+      cleanEnvValue(process.env.PGSSLMODE) === 'require'
+    : !isLocalHost &&
+      (isNeon ||
+        cleanEnvValue(process.env.DB_SSL) === 'true' ||
+        cleanEnvValue(process.env.PGSSLMODE) === 'require' ||
+        Boolean(sqlHost));
 
   const isServerless = Boolean(process.env.VERCEL || process.env.VERCEL_ENV);
 
@@ -84,7 +90,7 @@ export function getPgPoolConfig(options?: {
   };
 }
 
-export const createPool = (options?: { ignoreConnectionString?: boolean }) => {
+export const createPool = (options?: { ignoreConnectionString?: boolean; disableSsl?: boolean }) => {
   if (!global._postgresPool) {
     global._postgresPool = new Pool(getPgPoolConfig(options));
 
@@ -95,7 +101,7 @@ export const createPool = (options?: { ignoreConnectionString?: boolean }) => {
   return global._postgresPool;
 };
 
-export async function switchToFallbackSqlPool(): Promise<boolean> {
+export async function switchToFallbackSqlPool(options?: { disableSsl?: boolean }): Promise<boolean> {
   const hasSqlFallback = Boolean(
     (process.env.SQL_HOST || '').trim() &&
       (process.env.SQL_USER || '').trim() &&
@@ -109,7 +115,7 @@ export async function switchToFallbackSqlPool(): Promise<boolean> {
     await oldPool.end().catch(() => {});
   }
 
-  const fallbackPool = createPool({ ignoreConnectionString: true });
+  const fallbackPool = createPool({ ignoreConnectionString: true, disableSsl: options?.disableSsl });
   global._drizzleDb = drizzle(fallbackPool, { schema });
   return true;
 }

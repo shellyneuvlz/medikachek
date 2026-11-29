@@ -1,5 +1,5 @@
 import bcrypt from 'bcryptjs';
-import { db } from './index';
+import { db, withDbRetry } from './index';
 import {
   users,
   healthLogs,
@@ -20,11 +20,13 @@ import { eq } from 'drizzle-orm';
 export async function seedDatabase() {
   try {
     // Check if admin user already exists
-    const existingAdmin = await db
-      .select()
-      .from(users)
-      .where(eq(users.email, 'admin@medikacheck.id'))
-      .limit(1);
+    const existingAdmin = await withDbRetry(() =>
+      db
+        .select()
+        .from(users)
+        .where(eq(users.email, 'admin@medikacheck.id'))
+        .limit(1)
+    );
 
     if (existingAdmin.length > 0) {
       console.log('Database already seeded, skipping seed.');

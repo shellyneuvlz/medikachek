@@ -65,14 +65,27 @@ export async function ensureDbReady(): Promise<void> {
       try {
         await db.execute(sql`SELECT 1`);
       } catch (primaryErr: any) {
-        const switched = await switchToFallbackSqlPool();
+        const primaryMsg = String(primaryErr?.cause?.message || primaryErr?.message || '');
+        const switched = await switchToFallbackSqlPool({
+          disableSsl: primaryMsg.toLowerCase().includes('does not support ssl'),
+        });
         if (switched) {
-          console.warn(
-            'Primary DATABASE_URL unavailable, switched to SQL_* PostgreSQL connection:',
-            primaryErr?.cause?.message || primaryErr?.message
-          );
           delete process.env.DATABASE_URL;
           delete process.env.NEON_DATABASE_URL;
+          try {
+            await db.execute(sql`SELECT 1`);
+          } catch (fallbackErr: any) {
+            const fallbackMsg = String(fallbackErr?.cause?.message || fallbackErr?.message || '');
+            if (fallbackMsg.toLowerCase().includes('does not support ssl')) {
+              await switchToFallbackSqlPool({ disableSsl: true });
+              await db.execute(sql`SELECT 1`);
+            } else {
+              throw fallbackErr;
+            }
+          }
+          console.log('Connected to active SQL_* PostgreSQL database.');
+        } else {
+          throw primaryErr;
         }
       }
       await initDatabase();
