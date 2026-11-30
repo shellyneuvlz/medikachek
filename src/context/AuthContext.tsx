@@ -7,8 +7,10 @@ import {
   clearStoredAuth,
   apiRequest,
 } from '../lib/api.ts';
-import { auth, googleAuthProvider } from '../lib/firebase.ts';
-import { signInWithPopup, signInWithRedirect, getRedirectResult } from 'firebase/auth';
+import { auth, googleAuthProvider, googlePopupResolver, firebaseInitError } from '../lib/firebase.ts';
+import { signInWithPopup, signInWithRedirect, getRedirectResult, signOut } from 'firebase/auth';
+
+const GOOGLE_REDIRECT_PENDING_KEY = 'medikacheck_google_redirect_pending';
 
 interface AuthContextType {
   user: User | null;
@@ -30,7 +32,7 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-const syncFirebaseTokenToBackend = async (firebaseToken: string, fallbackUser?: { uid: string; email: string | null; displayName: string | null }): Promise<{ token: string; user: User }> => {
+const syncFirebaseTokenToBackend = async (firebaseToken: string): Promise<{ token: string; user: User }> => {
   try {
     return await apiRequest<{ token: string; user: User }>('/api/auth/login', {
       method: 'POST',
@@ -38,20 +40,19 @@ const syncFirebaseTokenToBackend = async (firebaseToken: string, fallbackUser?: 
         Authorization: `Bearer ${firebaseToken}`,
       },
     });
-  } catch {
-    if (fallbackUser) {
-      setStoredAuth(firebaseToken, {
-        id: 0,
-        uid: fallbackUser.uid,
-        email: fallbackUser.email || '',
-        name: fallbackUser.displayName || 'Pengguna MedikaCheck',
-        role: 'USER',
-      });
+  } catch (loginErr: any) {
+    const msg = String(loginErr?.message || '');
+    if (msg.includes('dinonaktifkan') || msg.includes('tidak valid') || msg.includes('kadaluarsa')) {
+      throw loginErr;
     }
-    const meRes = await apiRequest<{ user: User }>('/api/auth/me', {
-      headers: { Authorization: `Bearer ${firebaseToken}` },
-    });
-    return { token: firebaseToken, user: meRes.user };
+    try {
+      const meRes = await apiRequest<{ user: User }>('/api/auth/me', {
+        headers: { Authorization: `Bearer ${firebaseToken}` },
+      });
+      return { token: firebaseToken, user: meRes.user };
+    } catch {
+      throw loginErr;
+    }
   }
 };
 
@@ -67,24 +68,37 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Check auth validity and pending Google redirect result on mount
   useEffect(() => {
     const initAuth = async () => {
+      const hadPendingRedirect = sessionStorage.getItem(GOOGLE_REDIRECT_PENDING_KEY) === '1';
       try {
         if (auth) {
           const redirectCred = await Promise.race([
-            getRedirectResult(auth).catch(() => null),
-            new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+            getRedirectResult(auth),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), hadPendingRedirect ? 5000 : 2500)),
           ]);
           if (redirectCred?.user) {
+            sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
             const firebaseToken = await redirectCred.user.getIdToken();
-            const synced = await syncFirebaseTokenToBackend(firebaseToken, redirectCred.user);
+            const synced = await syncFirebaseTokenToBackend(firebaseToken);
             setStoredAuth(synced.token, synced.user, true);
             setToken(synced.token);
             setUser(synced.user);
             setIsInitializing(false);
             return;
           }
+          if (hadPendingRedirect) {
+            sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+            setError('Login Google via pengalihan halaman tidak dapat diselesaikan oleh browser ini. Silakan izinkan popup untuk situs ini atau masuk dengan Email & Kata Sandi.');
+          }
         }
       } catch (err: any) {
-        setError(err?.message || 'Gagal menyelesaikan login Google');
+        sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+        const code = err?.code || '';
+        if (code === 'auth/unauthorized-domain') {
+          const host = typeof window !== 'undefined' ? window.location.hostname : '';
+          setError(`Domain "${host}" belum terdaftar di Authorized domains Firebase Authentication. Tambahkan domain ini di Firebase Console atau gunakan Email & Kata Sandi.`);
+        } else {
+          setError(err?.message || 'Gagal menyelesaikan login Google. Silakan coba lagi.');
+        }
       }
 
       const storedToken = getStoredToken();
@@ -144,8 +158,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setError(null);
     try {
       if (!auth || !googleAuthProvider) {
-        throw new Error('Autentikasi Google belum siap di browser ini. Silakan gunakan email & password.');
+        throw new Error(
+          firebaseInitError ||
+            'Autentikasi Google belum siap di browser ini. Silakan muat ulang halaman atau gunakan Email & Kata Sandi.'
+        );
       }
+
       let inIframe = false;
       try {
         inIframe = window.self !== window.top;
@@ -153,7 +171,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         inIframe = true;
       }
 
-      const popupPromise = signInWithPopup(auth, googleAuthProvider);
+      const popupPromise = signInWithPopup(auth, googleAuthProvider, googlePopupResolver);
       const guardedPopup = new Promise<typeof popupPromise extends Promise<infer U> ? U : never>(
         (resolve, reject) => {
           let settled = false;
@@ -183,14 +201,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const hardTimeoutTimer = setTimeout(() => {
             if (!settled) {
               settled = true;
+              if (quickCheckTimer) clearTimeout(quickCheckTimer);
               window.removeEventListener('blur', onBlur);
               reject({
                 code: 'auth/popup-timeout',
                 message:
-                  'Login Google melebihi batas waktu tunggu. Silakan coba lagi, buka aplikasi di tab baru, atau masuk dengan Email & Kata Sandi.',
+                  'Jendela login Google tidak merespons atau terlalu lama. Pastikan popup tidak diblokir browser lalu coba lagi.',
               });
             }
-          }, 90000);
+          }, 60000);
 
           popupPromise
             .then((cred) => {
@@ -215,9 +234,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       );
 
       const userCredential = await guardedPopup;
-      const firebaseToken = await userCredential.user.getIdToken();
+      const firebaseToken = await userCredential.user.getIdToken(true);
 
-      const res = await syncFirebaseTokenToBackend(firebaseToken, userCredential.user);
+      const res = await syncFirebaseTokenToBackend(firebaseToken);
 
       setStoredAuth(res.token, res.user, true);
       setToken(res.token);
@@ -233,9 +252,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           inIframe = true;
         }
         if (!inIframe && auth && googleAuthProvider) {
-          await signInWithRedirect(auth, googleAuthProvider);
-          await new Promise((resolve) => setTimeout(resolve, 2500));
-          const redirectMsg = 'Browser tidak mengizinkan pengalihan ke halaman Google. Silakan gunakan login Email & Kata Sandi.';
+          try {
+            sessionStorage.setItem(GOOGLE_REDIRECT_PENDING_KEY, '1');
+            await signInWithRedirect(auth, googleAuthProvider, googlePopupResolver);
+            await new Promise((resolve) => setTimeout(resolve, 2500));
+            sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+          } catch (redirectErr: any) {
+            sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+            const rCode = redirectErr?.code || '';
+            if (rCode === 'auth/unauthorized-domain') {
+              const host = typeof window !== 'undefined' ? window.location.hostname : '';
+              const msg = `Domain "${host}" belum diizinkan di Firebase Authentication (auth/unauthorized-domain). Tambahkan domain ini di Authorized domains Firebase Console.`;
+              setError(msg);
+              throw new Error(msg);
+            }
+          }
+          const redirectMsg =
+            'Popup login Google diblokir oleh browser Anda. Izinkan popup untuk situs ini di pengaturan browser lalu klik "Masuk dengan Google" kembali.';
           setError(redirectMsg);
           throw new Error(redirectMsg);
         }
@@ -249,19 +282,35 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setError(cancelMsg);
         throw new Error(cancelMsg);
       }
-      if (code === 'auth/unauthorized-domain' || code === 'auth/operation-not-allowed') {
-        const domainMsg =
-          'Login Google belum aktif pada domain pratinjau ini. Silakan gunakan Email & Kata Sandi untuk masuk atau mendaftar.';
+      if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
+        const domainMsg = `Login Google ditolak karena domain "${host}" belum terdaftar di Authorized domains Firebase Console (auth/unauthorized-domain).`;
         setError(domainMsg);
         throw new Error(domainMsg);
       }
+      if (code === 'auth/operation-not-allowed') {
+        const opMsg =
+          'Provider Login Google belum diaktifkan di Firebase Console Authentication → Sign-in method (auth/operation-not-allowed).';
+        setError(opMsg);
+        throw new Error(opMsg);
+      }
+      if (code === 'auth/invalid-api-key' || code === 'auth/app-not-authorized' || code === 'auth/configuration-not-found') {
+        const cfgMsg = `Konfigurasi Firebase Authentication belum sesuai (${code}). Periksa pengaturan Web App di Firebase Console.`;
+        setError(cfgMsg);
+        throw new Error(cfgMsg);
+      }
+      if (code === 'auth/account-exists-with-different-credential') {
+        const existsMsg = 'Email ini sudah terdaftar menggunakan metode masuk lain. Silakan masuk dengan Email & Kata Sandi.';
+        setError(existsMsg);
+        throw new Error(existsMsg);
+      }
       if (code === 'auth/network-request-failed' || code === 'auth/internal-error' || code === 'auth/web-storage-unsupported') {
         const netMsg =
-          'Layanan login Google tidak dapat diakses di browser/iframe ini. Silakan gunakan Email & Kata Sandi untuk masuk.';
+          'Koneksi ke layanan login Google terganggu atau diblokir browser (pastikan tidak ada adblocker yang memblokir Google/Firebase).';
         setError(netMsg);
         throw new Error(netMsg);
       }
-      const fallbackMsg = err?.message || 'Gagal login dengan Google. Silakan gunakan Email & Kata Sandi.';
+      const fallbackMsg = err?.message || 'Gagal login dengan Google. Silakan coba lagi atau gunakan Email & Kata Sandi.';
       setError(fallbackMsg);
       throw new Error(fallbackMsg);
     } finally {
@@ -313,6 +362,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = () => {
     clearStoredAuth();
+    sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+    if (auth) {
+      signOut(auth).catch(() => {});
+    }
     setUser(null);
     setToken(null);
     setError(null);

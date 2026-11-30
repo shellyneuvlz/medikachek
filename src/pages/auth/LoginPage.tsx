@@ -22,11 +22,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
   const [rememberMe, setRememberMe] = useState(true);
   const [validationError, setValidationError] = useState('');
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [googleError, setGoogleError] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     clearError();
     setValidationError('');
+    setGoogleError('');
 
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail) {
@@ -267,6 +269,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
             onClick={async () => {
               clearError();
               setValidationError('');
+              setGoogleError('');
               setGoogleLoading(true);
               try {
                 const user = await loginWithGoogle();
@@ -276,9 +279,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
                   onNavigate('/app/dashboard');
                 }
               } catch (err: any) {
-                if (err?.message) {
-                  setValidationError(err.message);
-                }
+                const errMsg = err?.message || 'Gagal menghubungkan ke Google Login. Silakan coba lagi.';
+                setGoogleError(errMsg);
+                setValidationError(errMsg);
                 setTimeout(() => {
                   const el = document.getElementById('google-login-feedback');
                   if (el) {
@@ -322,20 +325,22 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
             )}
           </button>
 
-          {(validationError || error) && (validationError || error || '').toLowerCase().includes('google') && (
+          {(googleError || ((validationError || error) && (validationError || error || '').toLowerCase().includes('google'))) && (
             <div
               id="google-login-feedback"
               className="mt-3 p-3 rounded-md bg-[#FAF0E8] border border-[#A87575]/40 text-[#8C5E58] text-xs space-y-2"
             >
-              <p className="leading-relaxed">{validationError || error}</p>
-              <a
-                href={typeof window !== 'undefined' ? window.location.href : '/login'}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 font-semibold text-[#8C5E58] underline hover:text-[#493B39]"
-              >
-                Buka aplikasi di tab browser baru untuk Login Google →
-              </a>
+              <p className="leading-relaxed">{googleError || validationError || error}</p>
+              {typeof window !== 'undefined' && window.self !== window.top && (
+                <a
+                  href={window.location.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 font-semibold text-[#8C5E58] underline hover:text-[#493B39]"
+                >
+                  Buka aplikasi di tab browser baru untuk Login Google →
+                </a>
+              )}
             </div>
           )}
 
