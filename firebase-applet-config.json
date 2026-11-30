@@ -1,11 +1,8 @@
 {
-  "projectId": "mimetic-liberty-7xctm",
-  "appId": "1:311124478367:web:1778de2e173699f2d555aa",
-  "apiKey": "AIzaSyCbtnpuWt6huMz4mTfp_-z8LsFdSth77eI",
-  "authDomain": "mimetic-liberty-7xctm.firebaseapp.com",
-  "storageBucket": "mimetic-liberty-7xctm.firebasestorage.app",
-  "messagingSenderId": "311124478367",
-  "measurementId": "",
-  "oAuthClientId": "311124478367-cvkv5c4b07h4g8srk65qnanmm4o639tm.apps.googleusercontent.com",
-  "recaptchaSiteKey": ""
+  "projectId": "gen-lang-client-0359681982",
+  "appId": "1:778383897205:web:48286fe1fed79e7b157e3c",
+  "apiKey": "AIzaSyA43IV0kjygJfgKT4oSmTF8xM5t3mf0h0s",
+  "authDomain": "gen-lang-client-0359681982.firebaseapp.com",
+  "storageBucket": "gen-lang-client-0359681982.firebasestorage.app",
+  "messagingSenderId": "778383897205"
 }

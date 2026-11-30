@@ -31,7 +31,7 @@ function loadFirebaseProjectId(): string {
     }
   }
 
-  return 'mimetic-liberty-7xctm';
+  return 'gen-lang-client-0359681982';
 }
 
 let cachedAuth: any = null;
